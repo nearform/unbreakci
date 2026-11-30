@@ -21,6 +21,7 @@ jobs:
       ESCALATION_LABEL: ${{ vars.ESCALATION_LABEL }}
       ESCALATION_COLUMN: ${{ vars.ESCALATION_COLUMN_PROD }}
       PROTECTED_COLUMNS: ${{ vars.PROTECTED_COLUMNS_PROD }}
+      CARD_FIELDS: ${{ vars.CARD_FIELDS_PROD }}
       webhook_path: webhook-prod
       GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
       GCP_SERVICE_ACCOUNT: ${{ vars.GCP_SERVICE_ACCOUNT }}

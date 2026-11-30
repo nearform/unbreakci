@@ -75,15 +75,18 @@ describe('octokit tests', () => {
       pullRequestNumber: 1
     }
 
-    const graphqlDefaultsMock = () => ({
+    const graphqlDefaultsMock = jest.fn(() => ({
       organization: {
         repository: { pullRequest: { number: 1234 } },
         projectV2: { id: 1234 }
       }
-    })
+    }))
 
     graphql.defaults.mockReturnValue(graphqlDefaultsMock)
     const response = await getPullRequestAndProjectDetails(payload)
+    // The response is canned, so check the query itself asks for the board's
+    // fields — setting Work type and Stream on a card depends on them.
+    expect(graphqlDefaultsMock.mock.calls[0][0]).toContain('fields(first: 100)')
     expect(response).toStrictEqual({
       organization: {
         repository: { pullRequest: { number: 1234 } },

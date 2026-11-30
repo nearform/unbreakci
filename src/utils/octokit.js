@@ -141,6 +141,18 @@ async function getPullRequestAndProjectDetails({
             }
           }
         }
+        fields(first: 100) {
+          nodes {
+            ... on ProjectV2SingleSelectField {
+              id
+              name
+              options {
+                id
+                name
+              }
+            }
+          }
+        }
       }
     }
   }`

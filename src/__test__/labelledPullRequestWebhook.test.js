@@ -5,7 +5,7 @@ import {
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from '../utils/octokit.js'
-import { getDefaultHeaders } from './utils.js'
+import { getDefaultHeaders, newBoardDetails } from './utils.js'
 
 import config from '../../config.js'
 
@@ -20,7 +20,8 @@ jest.mock('../../config.js', () => ({
     PROJECT_NUMBER: 1,
     COLUMN_NAME: 'unbreakci',
     ESCALATION_LABEL: 'requires-human',
-    ESCALATION_COLUMN: 'needs maintainer',
+    ESCALATION_COLUMN: 'escalated',
+    CARD_FIELDS: '',
     LOG_LEVEL: 'silent'
   }
 }))
@@ -37,14 +38,21 @@ jest.mock('../utils/octokit.js', () => ({
       repository: { pullRequest: { id: 11, author: { login: 'dependabot' } } },
       projectV2: {
         id: 22,
-        field: { id: 33, options: [{ name: 'needs maintainer', id: 44 }] }
+        field: { id: 33, options: [{ name: 'escalated', id: 44 }] }
       }
     }
   })),
   moveCardToProjectColumn: jest.fn()
 }))
 
-const testServer = buildServer()
+// Log lines at warn and above are captured so tests can assert on them.
+const logs = []
+const testServer = buildServer({
+  logger: {
+    level: 'warn',
+    stream: { write: line => logs.push(JSON.parse(line)) }
+  }
+})
 
 // Fake API response for a labelled dependabot PR. `column` is the board column
 // its card sits in, or null when it has no card.
@@ -63,16 +71,16 @@ const detailsWithCardIn = column => ({
     },
     projectV2: {
       id: 22,
-      field: { id: 33, options: [{ name: 'needs maintainer', id: 44 }] }
+      field: { id: 33, options: [{ name: 'escalated', id: 44 }] }
     }
   }
 })
 
 // The columns a card can be in, grouped by whether this rule moves it.
-const movedWhenCardIs = [['still in the chores column', 'unbreakci']]
+const movedWhenCardIs = [['still in the default column', 'unbreakci']]
 
 const leftAloneWhenCardIs = [
-  ['already in the escalation column', 'needs maintainer'],
+  ['already in the escalation column', 'escalated'],
   ['in a column someone moved it to on purpose', 'in progress']
 ]
 
@@ -102,7 +110,10 @@ describe('Labelled Pull Request Webhook tests', () => {
     jest.clearAllMocks()
 
     config.ESCALATION_LABEL = 'requires-human'
-    config.ESCALATION_COLUMN = 'needs maintainer'
+    config.ESCALATION_COLUMN = 'escalated'
+    config.COLUMN_NAME = 'unbreakci'
+    config.CARD_FIELDS = ''
+    logs.length = 0
   })
 
   it('returns if no label name is configured', async () => {
@@ -260,7 +271,7 @@ describe('Labelled Pull Request Webhook tests', () => {
             options: [
               { name: 'unbreakci', id: 1111 },
               { name: 'Todo', id: 2222 },
-              { name: 'needs maintainer', id: 3333 },
+              { name: 'escalated', id: 3333 },
               { name: 'Done', id: 4444 }
             ]
           }
@@ -343,5 +354,199 @@ describe('Labelled Pull Request Webhook tests', () => {
 
     expect(addPrToProject).not.toHaveBeenCalled()
     expect(response.statusCode).toBe(500)
+  })
+
+  describe('with the new board layout', () => {
+    const post = () => inject(JSON.stringify(defaultBody))
+
+    const movedTo = (columnId, fieldId = 33) => ({
+      columnId,
+      fieldId,
+      installationToken: 'token',
+      itemId: 55,
+      projectId: 22
+    })
+
+    const cardIn = column => ({
+      project: { id: 22 },
+      fieldValueByName: column ? { name: column } : null
+    })
+
+    beforeEach(() => {
+      config.COLUMN_NAME = 'Backlog'
+      config.ESCALATION_COLUMN = 'Backlog'
+    })
+
+    it.each(['backlog', 'BACKLOG', ' Backlog '])(
+      'finds the column when the config says %j and the board says "Backlog"',
+      async name => {
+        config.ESCALATION_COLUMN = name
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(newBoardDetails())
+
+        await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+      }
+    )
+
+    it('finds the column when the board is lower case and the config is not', async () => {
+      getPullRequestAndProjectDetails.mockResolvedValueOnce(
+        newBoardDetails({
+          field: { id: 33, options: [{ name: 'backlog', id: 601 }] }
+        })
+      )
+
+      await post()
+
+      expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(601))
+    })
+
+    it('leaves a card alone in a column that is not the default one', async () => {
+      getPullRequestAndProjectDetails.mockResolvedValueOnce(
+        newBoardDetails({ items: [cardIn('in progress')] })
+      )
+
+      const response = await post()
+
+      expect(addPrToProject).not.toHaveBeenCalled()
+      expect(moveCardToProjectColumn).not.toHaveBeenCalled()
+      expect(response.statusCode).toBe(200)
+    })
+
+    it('moves a card whose column differs from the default only by case', async () => {
+      getPullRequestAndProjectDetails.mockResolvedValueOnce(
+        newBoardDetails({ items: [cardIn('backlog')] })
+      )
+
+      await post()
+
+      expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+    })
+
+    describe('and CARD_FIELDS set', () => {
+      beforeEach(() => {
+        config.CARD_FIELDS = 'Work type=Chore, Stream=Hub'
+      })
+
+      it('sets the fields on a new card, then its status', async () => {
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(newBoardDetails())
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(3)
+        expect(moveCardToProjectColumn).toHaveBeenNthCalledWith(
+          1,
+          movedTo(312, 301)
+        )
+        expect(moveCardToProjectColumn).toHaveBeenNthCalledWith(
+          2,
+          movedTo(411, 401)
+        )
+        expect(moveCardToProjectColumn).toHaveBeenNthCalledWith(3, movedTo(501))
+        expect(logs).toHaveLength(0)
+        expect(response.statusCode).toBe(200)
+      })
+
+      it.each([
+        ['in the default column', 'Backlog'],
+        ['with no status', null]
+      ])(
+        'does not touch the fields of a card already on the board %s',
+        async (_, column) => {
+          getPullRequestAndProjectDetails.mockResolvedValueOnce(
+            newBoardDetails({ items: [cardIn(column)] })
+          )
+
+          await post()
+
+          expect(moveCardToProjectColumn).toHaveBeenCalledTimes(1)
+          expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+        }
+      )
+
+      it.each([
+        ['the status column is missing', undefined, 'nowhere'],
+        ['the board has no status field', null, 'Backlog'],
+        ['the status field has no options', { id: 33 }, 'Backlog']
+      ])('still sets the fields when %s', async (_, field, column) => {
+        config.ESCALATION_COLUMN = column
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(
+          newBoardDetails({ field })
+        )
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(2)
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(312, 301))
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(411, 401))
+        expect(response.statusCode).toBe(200)
+      })
+
+      it('warns and still moves the card when the board returns no fields', async () => {
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(
+          newBoardDetails({ fields: null })
+        )
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(1)
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+        expect(logs.filter(line => line.level === 40)).toHaveLength(2)
+        expect(response.statusCode).toBe(200)
+      })
+
+      it('warns about a missing field and still sets the rest', async () => {
+        config.CARD_FIELDS = 'Priority=High, Stream=Hub'
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(newBoardDetails())
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(2)
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(411, 401))
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+        expect(logs).toEqual([
+          expect.objectContaining({
+            level: 40,
+            msg: expect.stringContaining('"Priority"')
+          })
+        ])
+        expect(response.statusCode).toBe(200)
+      })
+
+      it('warns about a missing option and still sets the rest', async () => {
+        config.CARD_FIELDS = 'Work type=Bug, Stream=Hub'
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(newBoardDetails())
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(2)
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(411, 401))
+        expect(moveCardToProjectColumn).toHaveBeenCalledWith(movedTo(501))
+        expect(logs).toEqual([
+          expect.objectContaining({
+            level: 40,
+            msg: expect.stringContaining('"Bug"')
+          })
+        ])
+        expect(response.statusCode).toBe(200)
+      })
+
+      it('logs a failed field write and still moves the card', async () => {
+        moveCardToProjectColumn.mockRejectedValueOnce(new Error('502'))
+        getPullRequestAndProjectDetails.mockResolvedValueOnce(newBoardDetails())
+
+        const response = await post()
+
+        expect(moveCardToProjectColumn).toHaveBeenCalledTimes(3)
+        expect(moveCardToProjectColumn).toHaveBeenLastCalledWith(movedTo(501))
+        expect(logs).toEqual([
+          expect.objectContaining({
+            level: 50,
+            msg: expect.stringContaining('"Work type"')
+          })
+        ])
+        expect(response.statusCode).toBe(200)
+      })
+    })
   })
 })

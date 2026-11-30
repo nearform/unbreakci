@@ -6,9 +6,11 @@
 ## What does it do?
 
 - UnbreakCI is a Node.js Fastify served [GitHub Application](https://docs.github.com/en/developers/apps/getting-started-with-apps/about-apps) that automatically adds broken dependabot bumps to a configured project board column
-- A card a human parks in one of the `PROTECTED_COLUMNS` (for example `Blocked`, `Done` or `In review`), or one already in the escalation column, is left where it is — a later failing check suite will not pull it back to the chores column. An unlabelled card found anywhere else is still returned to chores, since nothing marks it as deliberately placed (GitHub Projects itself can add a card and set its status). This is in addition to the escalation-label rule below, which already leaves a labelled card wherever it has been moved
+- A card a human parks in one of the `PROTECTED_COLUMNS` (for example `Blocked` or `Done`), or one already in the escalation column, is left where it is — a later failing check suite will not pull it back to the default column (`COLUMN_NAME`). An unlabelled card found anywhere else is still returned to the default column, since nothing marks it as deliberately placed (GitHub Projects itself can add a card and set its status). This is in addition to the escalation-label rule below, which already leaves a labelled card wherever it has been moved
 - If the bump PR is closed with unmerged commits, it will be removed from the project board
-- If a dependabot PR is labelled with `ESCALATION_LABEL`, it is added to the board in `ESCALATION_COLUMN` rather than the usual column, and a later failing check suite will not move it out again — so PRs that Last Light could not resolve on its own stay visibly separate from routine chores
+- If a dependabot PR is labelled with `ESCALATION_LABEL`, it is added to the board in `ESCALATION_COLUMN` rather than the default column, and a later failing check suite will not move it out again. The two columns can be the same (for example both `Backlog`), in which case failed and escalated PRs land together
+- A card the app adds to the board can also be given single-select field values, such as `Work type = Chore` and `Stream = Hub`, through `CARD_FIELDS`. Cards already on the board are never changed
+- Column, field and option names are matched case-insensitively, ignoring surrounding spaces, so `backlog` finds a `Backlog` column
   - It listens to `check_suite` and `pull_request` [webhook events](https://docs.github.com/en/developers/webhooks-and-events/webhooks/webhook-events-and-payloads) to perform those actions
 
 ## Environment
@@ -32,10 +34,11 @@ Under the **Variables** tab. These are not sensitive and appear in the workflow 
 - `APP_ID_DEV` / `APP_ID_PROD`: The App ID, found on the App configuration page
 - `PR_AUTHOR`: The PR author to monitor, e.g. `dependabot`. Shared by both environments
 - `PROJECT_NUMBER_DEV` / `PROJECT_NUMBER_PROD`: The GitHub board number
-- `COLUMN_NAME_DEV` / `COLUMN_NAME_PROD`: The board column that broken dependabot PRs are moved to
+- `COLUMN_NAME_DEV` / `COLUMN_NAME_PROD`: The default board column that broken dependabot PRs are moved to, e.g. `Backlog`
 - `ESCALATION_LABEL`: The label meaning a PR needs a maintainer, e.g. `requires-human`. Shared by both environments. Leave it unset to switch the behaviour off
-- `ESCALATION_COLUMN_DEV` / `ESCALATION_COLUMN_PROD`: The board column that labelled PRs are moved to. Must match the column name exactly, including any emoji. Leave it unset to switch the behaviour off
-- `PROTECTED_COLUMNS_DEV` / `PROTECTED_COLUMNS_PROD`: A comma-separated list of columns the bot must not move a card out of, e.g. `Blocked, Done, In review`. A card parked in one of these is left alone; an unlabelled card in any other column is still returned to the chores column. Each name must match the board column exactly, including any emoji; spaces inside a name are kept, while spaces around the commas are ignored. While escalation is configured (both `ESCALATION_LABEL` and `ESCALATION_COLUMN` set), the escalation column is already protected by the escalation rule, so it does not need listing here. Leave it unset to protect no columns
+- `ESCALATION_COLUMN_DEV` / `ESCALATION_COLUMN_PROD`: The board column that labelled PRs are moved to, e.g. `Backlog`. It may be the same as `COLUMN_NAME`. The name is matched case-insensitively, but must otherwise match the column name, including any emoji. Leave it unset to switch the behaviour off
+- `PROTECTED_COLUMNS_DEV` / `PROTECTED_COLUMNS_PROD`: A comma-separated list of columns the bot must not move a card out of, e.g. `Blocked,Done`. A card parked in one of these is left alone; an unlabelled card in any other column is still returned to the default column. Each name is matched case-insensitively, but must otherwise match the board column, including any emoji; spaces inside a name are kept, while spaces around the commas are ignored. While escalation is configured (both `ESCALATION_LABEL` and `ESCALATION_COLUMN` set), the escalation column is already protected by the escalation rule, so it does not need listing here. Leave it unset to protect no columns
+- `CARD_FIELDS_DEV` / `CARD_FIELDS_PROD`: A comma-separated list of `Field=Option` pairs to set on a card when the app adds it to the board, e.g. `Work type=Chore,Stream=Hub`. Each field must be a single-select field on the board. Names are matched case-insensitively and spaces around the commas and the `=` are ignored. A field or option the board does not have is logged as a warning and skipped; it never stops the card being added or moved. Cards that were already on the board are not changed. Leave it unset to set no fields
 - `GCP_PROJECT_ID`: The name or number of the GCP project
 - `GCP_SERVICE_ACCOUNT`: E-mail address or unique identifier of the Google Cloud service account used to deploy
 - `GCP_WORKLOAD_IDENTITY_PROVIDER`: The full identifier of the Workload Identity Provider, including the project number, pool name and provider name
@@ -63,6 +66,8 @@ Both escalation settings must be filled in for the behaviour to apply, so leavin
 
 The dev app is deployed and configured [here](https://github.com/organizations/nearform/settings/apps/unbreak-ci-dev).
 It adds the issues in a separate board: https://github.com/orgs/nearform/projects/20
+
+That board is still on the old layout: it has its own status names and no `Work type` or `Stream` field, so the `_DEV` variables keep their old values and `CARD_FIELDS_DEV` stays unset until it is reorganised.
 
 The dev app is connected to a sample repository: https://github.com/nearform/unbreak-ci-test-repo
 
