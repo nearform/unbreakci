@@ -4,6 +4,7 @@ import {
   getProjectV2Id,
   getPullRequestAndProjectDetails,
   getPullRequestProjectItems,
+  getRepositoryHubSupport,
   moveCardToProjectColumn,
   removePrFromProject
 } from '../utils/octokit.js'
@@ -19,6 +20,33 @@ jest.mock('@octokit/auth-app', () => ({
 describe('octokit tests', () => {
   afterEach(() => {
     jest.clearAllMocks()
+  })
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    [null, false],
+    [undefined, false]
+  ])('checks hub support for property value %s', async (value, supported) => {
+    const query = jest.fn(() => ({
+      repository: {
+        repositoryCustomPropertyValue:
+          value === undefined ? null : { value }
+      }
+    }))
+    graphql.defaults.mockReturnValue(query)
+
+    const result = await getRepositoryHubSupport({
+      installationToken: 'token',
+      ownerLogin: 'owner',
+      repositoryName: 'repo'
+    })
+
+    expect(result).toBe(supported)
+    expect(query).toHaveBeenCalledWith(
+      expect.stringContaining('repositoryCustomPropertyValue(propertyName: "hub_supported")'),
+      { ownerLogin: 'owner', repositoryName: 'repo' }
+    )
   })
 
   it('gets installation token', async () => {

@@ -2,6 +2,7 @@ import buildServer from '../server.js'
 
 import {
   addPrToProject,
+  getRepositoryHubSupport,
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from '../utils/octokit.js'
@@ -27,6 +28,7 @@ jest.mock('../../config.js', () => ({
 
 jest.mock('../utils/octokit.js', () => ({
   getInstallationToken: async () => 'token',
+  getRepositoryHubSupport: jest.fn(),
   addPrToProject: jest.fn(async () => ({
     addProjectV2ItemById: {
       item: { id: 55 }
@@ -79,7 +81,11 @@ const leftAloneWhenCardIs = [
 const defaultBody = {
   action: 'labeled',
   installation: { id: 123 },
-  repository: { owner: { login: 'owner' }, name: 'repository_name' },
+  repository: {
+    owner: { login: 'owner' },
+    name: 'repository_name',
+    visibility: 'public'
+  },
   label: { name: 'requires-human' },
   pull_request: {
     number: 123,
@@ -103,6 +109,28 @@ describe('Labelled Pull Request Webhook tests', () => {
 
     config.ESCALATION_LABEL = 'requires-human'
     config.ESCALATION_COLUMN = 'needs maintainer'
+  })
+
+  it.each([
+    ['public', undefined, true],
+    ['private', true, true],
+    ['private', false, false],
+    ['internal', true, false],
+    [undefined, true, false]
+  ])('filters %s repositories with support %s', async (visibility, support, allowed) => {
+    getRepositoryHubSupport.mockResolvedValueOnce(support)
+    const response = await inject(
+      JSON.stringify({
+        ...defaultBody,
+        repository: { ...defaultBody.repository, visibility }
+      })
+    )
+
+    expect(response.statusCode).toBe(200)
+    expect(addPrToProject).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    expect(getRepositoryHubSupport).toHaveBeenCalledTimes(
+      visibility === 'private' ? 1 : 0
+    )
   })
 
   it('returns if no label name is configured', async () => {

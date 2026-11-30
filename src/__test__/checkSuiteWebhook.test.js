@@ -2,6 +2,7 @@ import buildServer from '../server.js'
 
 import {
   addPrToProject,
+  getRepositoryHubSupport,
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from '../utils/octokit.js'
@@ -29,6 +30,7 @@ jest.mock('../../config.js', () => ({
 
 jest.mock('../utils/octokit.js', () => ({
   getInstallationToken: async () => 'token',
+  getRepositoryHubSupport: jest.fn(),
   addPrToProject: jest.fn(async () => ({
     addProjectV2ItemById: {
       item: { id: 55 }
@@ -141,7 +143,11 @@ const secondPullRequestDetails = {
 const defaultBody = {
   action: 'completed',
   installation: { id: 123 },
-  repository: { owner: { login: 'owner' }, name: 'repository_name' },
+  repository: {
+    owner: { login: 'owner' },
+    name: 'repository_name',
+    visibility: 'public'
+  },
   check_suite: {
     pull_requests: [{ number: 123, author: 'dependabot' }],
     status: 'completed',
@@ -158,6 +164,33 @@ describe('Check Suite Webhook tests', () => {
     config.ESCALATION_LABEL = 'requires-human'
     config.ESCALATION_COLUMN = 'needs maintainer'
     config.PROTECTED_COLUMNS = 'blocked, done'
+  })
+
+  it.each([
+    ['public', undefined, true],
+    ['private', true, true],
+    ['private', false, false],
+    ['internal', true, false],
+    [undefined, true, false]
+  ])('filters %s repositories with support %s', async (visibility, support, allowed) => {
+    getRepositoryHubSupport.mockResolvedValueOnce(support)
+    const body = JSON.stringify({
+      ...defaultBody,
+      repository: { ...defaultBody.repository, visibility }
+    })
+
+    const response = await testServer.inject({
+      method: 'POST',
+      headers: getDefaultHeaders(body),
+      url: '/',
+      body
+    })
+
+    expect(response.statusCode).toBe(200)
+    expect(addPrToProject).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    expect(getRepositoryHubSupport).toHaveBeenCalledTimes(
+      visibility === 'private' ? 1 : 0
+    )
   })
 
   it('returns if no pullRequest associated to check suite', async () => {
