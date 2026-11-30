@@ -2,7 +2,6 @@ import buildServer from '../server.js'
 
 import {
   addPrToProject,
-  getRepositoryHubSupport,
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from '../utils/octokit.js'
@@ -30,7 +29,6 @@ jest.mock('../../config.js', () => ({
 
 jest.mock('../utils/octokit.js', () => ({
   getInstallationToken: async () => 'token',
-  getRepositoryHubSupport: jest.fn(),
   addPrToProject: jest.fn(async () => ({
     addProjectV2ItemById: {
       item: { id: 55 }
@@ -168,30 +166,43 @@ describe('Check Suite Webhook tests', () => {
 
   it.each([
     ['public', undefined, true],
-    ['private', true, true],
-    ['private', false, false],
-    ['internal', true, false],
-    [undefined, true, false]
-  ])('filters %s repositories with support %s', async (visibility, support, allowed) => {
-    getRepositoryHubSupport.mockResolvedValueOnce(support)
-    const body = JSON.stringify({
-      ...defaultBody,
-      repository: { ...defaultBody.repository, visibility }
-    })
+    ['public', 'false', true],
+    ['private', 'true', true],
+    ['private', 'false', false],
+    ['private', undefined, false],
+    ['private', null, false],
+    ['private', true, false],
+    ['private', ['true'], false],
+    ['internal', 'true', false],
+    [undefined, 'true', false]
+  ])(
+    'filters %s repositories with support %s',
+    async (visibility, support, allowed) => {
+      const body = JSON.stringify({
+        ...defaultBody,
+        repository: {
+          ...defaultBody.repository,
+          visibility,
+          custom_properties:
+            support === undefined ? undefined : { hub_supported: support }
+        }
+      })
 
-    const response = await testServer.inject({
-      method: 'POST',
-      headers: getDefaultHeaders(body),
-      url: '/',
-      body
-    })
+      const response = await testServer.inject({
+        method: 'POST',
+        headers: getDefaultHeaders(body),
+        url: '/',
+        body
+      })
 
-    expect(response.statusCode).toBe(200)
-    expect(addPrToProject).toHaveBeenCalledTimes(allowed ? 1 : 0)
-    expect(getRepositoryHubSupport).toHaveBeenCalledTimes(
-      visibility === 'private' ? 1 : 0
-    )
-  })
+      expect(response.statusCode).toBe(200)
+      expect(getPullRequestAndProjectDetails).toHaveBeenCalledTimes(
+        allowed ? 1 : 0
+      )
+      expect(addPrToProject).toHaveBeenCalledTimes(allowed ? 1 : 0)
+      expect(moveCardToProjectColumn).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    }
+  )
 
   it('returns if no pullRequest associated to check suite', async () => {
     const body = JSON.stringify({
