@@ -6,6 +6,7 @@
 ## What does it do?
 
 - UnbreakCI is a Node.js Fastify served [GitHub Application](https://docs.github.com/en/developers/apps/getting-started-with-apps/about-apps) that automatically adds broken dependabot bumps to a configured project board column
+- Cards are added only for public repositories and private repositories with the `hub_supported` custom property set to `true`. Internal repositories and private repositories without this opt-in are excluded
 - A card a human parks in one of the `PROTECTED_COLUMNS` (for example `Blocked` or `Done`), or one already in the escalation column, is left where it is — a later failing check suite will not pull it back to the default column (`COLUMN_NAME`). An unlabelled card found anywhere else is still returned to the default column, since nothing marks it as deliberately placed (GitHub Projects itself can add a card and set its status). This is in addition to the escalation-label rule below, which already leaves a labelled card wherever it has been moved
 - If the bump PR is closed with unmerged commits, it will be removed from the project board
 - If a dependabot PR is labelled with `ESCALATION_LABEL`, it is added to the board in `ESCALATION_COLUMN` rather than the default column, and a later failing check suite will not move it out again. The two columns can be the same (for example both `Backlog`), in which case failed and escalated PRs land together

@@ -12,6 +12,7 @@ import {
   setCardFields
 } from './utils/board.js'
 import isMonitoredAuthor from './utils/prAuthor.js'
+import isSupportedRepository from './utils/supportedRepository.js'
 
 export default async function moveFailingPrToProjectBoard(req) {
   const { check_suite, installation, repository } = req.body
@@ -29,10 +30,6 @@ export default async function moveFailingPrToProjectBoard(req) {
     return
   }
 
-  const installationToken = await getInstallationToken({
-    installationId: installation.id
-  })
-
   const incompleteCheckSuite = status !== 'completed'
   const successfulCheckSuite = conclusion === 'success'
 
@@ -43,6 +40,14 @@ export default async function moveFailingPrToProjectBoard(req) {
 
     return
   }
+
+  if (!isSupportedRepository(repository)) {
+    return
+  }
+
+  const installationToken = await getInstallationToken({
+    installationId: installation.id
+  })
 
   const failures = []
   let firstError

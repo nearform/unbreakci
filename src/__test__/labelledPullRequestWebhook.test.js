@@ -87,7 +87,11 @@ const leftAloneWhenCardIs = [
 const defaultBody = {
   action: 'labeled',
   installation: { id: 123 },
-  repository: { owner: { login: 'owner' }, name: 'repository_name' },
+  repository: {
+    owner: { login: 'owner' },
+    name: 'repository_name',
+    visibility: 'public'
+  },
   label: { name: 'requires-human' },
   pull_request: {
     number: 123,
@@ -115,6 +119,41 @@ describe('Labelled Pull Request Webhook tests', () => {
     config.CARD_FIELDS = ''
     logs.length = 0
   })
+
+  it.each([
+    ['public', undefined, true],
+    ['public', 'false', true],
+    ['private', 'true', true],
+    ['private', 'false', false],
+    ['private', undefined, false],
+    ['private', null, false],
+    ['private', true, false],
+    ['private', ['true'], false],
+    ['internal', 'true', false],
+    [undefined, 'true', false]
+  ])(
+    'filters %s repositories with support %s',
+    async (visibility, support, allowed) => {
+      const response = await inject(
+        JSON.stringify({
+          ...defaultBody,
+          repository: {
+            ...defaultBody.repository,
+            visibility,
+            custom_properties:
+              support === undefined ? undefined : { hub_supported: support }
+          }
+        })
+      )
+
+      expect(response.statusCode).toBe(200)
+      expect(getPullRequestAndProjectDetails).toHaveBeenCalledTimes(
+        allowed ? 1 : 0
+      )
+      expect(addPrToProject).toHaveBeenCalledTimes(allowed ? 1 : 0)
+      expect(moveCardToProjectColumn).toHaveBeenCalledTimes(allowed ? 1 : 0)
+    }
+  )
 
   it('returns if no label name is configured', async () => {
     config.ESCALATION_LABEL = ''

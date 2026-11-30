@@ -7,6 +7,7 @@ import {
 } from './utils/octokit.js'
 import { findByName, sameName, setCardFields } from './utils/board.js'
 import isMonitoredAuthor from './utils/prAuthor.js'
+import isSupportedRepository from './utils/supportedRepository.js'
 
 export default async function movePrLabelledForHumanToProjectBoard(req) {
   const { installation, label, pull_request: labelledPr, repository } = req.body
@@ -33,6 +34,10 @@ export default async function movePrLabelledForHumanToProjectBoard(req) {
       `Pull request number ${labelledPr.number} from ${repositoryName} is closed. Nothing to do.`
     )
 
+    return
+  }
+
+  if (!isSupportedRepository(repository)) {
     return
   }
 
