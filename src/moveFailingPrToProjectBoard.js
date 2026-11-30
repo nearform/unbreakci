@@ -5,6 +5,12 @@ import {
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from './utils/octokit.js'
+import {
+  findByName,
+  parseList,
+  sameName,
+  setCardFields
+} from './utils/board.js'
 import isMonitoredAuthor from './utils/prAuthor.js'
 import isSupportedRepository from './utils/supportedRepository.js'
 
@@ -80,24 +86,25 @@ export default async function moveFailingPrToProjectBoard(req) {
       // Work out whether this card is still ours to move. Reading the column now
       // and writing further down leaves a gap: a label landing in between gets
       // its escalation undone until the next failing run.
-      const currentColumn = (pullRequest.projectItems?.nodes ?? []).find(
+      // `existingItem` is this PR's card on our board, whether or not it has
+      // a status yet.
+      const existingItem = (pullRequest.projectItems?.nodes ?? []).find(
         item => item.project?.id === projectV2.id
-      )?.fieldValueByName?.name
+      )
+      const currentColumn = existingItem?.fieldValueByName?.name
 
-      const protectedColumns = config.PROTECTED_COLUMNS.split(',')
-        .map(name => name.trim())
-        .filter(Boolean)
+      const protectedColumns = parseList(config.PROTECTED_COLUMNS)
 
-      // A PR with no card yet has no column. `column` treats that as the chores
+      // A PR with no card yet has no column. `column` treats that as the default
       // column (nobody has moved the PR), so a freshly labelled PR still counts
       // as unmoved and gets escalated below rather than skipped. `alreadyEscalated`
       // reads the raw column instead of that fallback, so a deployment where
       // ESCALATION_COLUMN equals COLUMN_NAME doesn't mistake a card-less PR for
       // an escalated one.
       const column = currentColumn ?? config.COLUMN_NAME
-      const alreadyEscalated = currentColumn === config.ESCALATION_COLUMN
+      const alreadyEscalated = sameName(currentColumn, config.ESCALATION_COLUMN)
       const movedWhileLabelled =
-        labelledForHuman && column !== config.COLUMN_NAME
+        labelledForHuman && !sameName(column, config.COLUMN_NAME)
 
       // An escalated card stays put even without the label — removing it is how
       // someone says they've picked the work up. An unlabelled card anywhere
@@ -112,8 +119,8 @@ export default async function moveFailingPrToProjectBoard(req) {
       // intent. A card in no such column still comes back through the flow below.
       const inProtectedColumn =
         Boolean(currentColumn) &&
-        currentColumn !== config.COLUMN_NAME &&
-        protectedColumns.includes(currentColumn)
+        !sameName(currentColumn, config.COLUMN_NAME) &&
+        protectedColumns.some(name => sameName(name, currentColumn))
 
       if (escalationLeaveAlone || inProtectedColumn) {
         req.log.info(
@@ -137,12 +144,23 @@ export default async function moveFailingPrToProjectBoard(req) {
         `Broken ${config.PR_AUTHOR} PR number ${pr.number} from ${repositoryName} has been found and added to project number ${config.PROJECT_NUMBER} board.`
       )
 
+      // Only a card we have just created gets the extra fields. One that was
+      // already on the board keeps whatever people set on it.
+      if (!existingItem) {
+        await setCardFields({
+          installationToken,
+          projectV2,
+          itemId: projectV2AddedItemId,
+          log: req.log
+        })
+      }
+
       const wantedColumn =
         escalationConfigured && labelledForHuman
           ? config.ESCALATION_COLUMN
           : config.COLUMN_NAME
 
-      const targetColumn = options.find(option => option.name === wantedColumn)
+      const targetColumn = findByName(options, wantedColumn)
 
       if (!targetColumn) {
         req.log.warn(

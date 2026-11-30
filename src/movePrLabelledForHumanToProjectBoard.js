@@ -5,6 +5,7 @@ import {
   getPullRequestAndProjectDetails,
   moveCardToProjectColumn
 } from './utils/octokit.js'
+import { findByName, sameName, setCardFields } from './utils/board.js'
 import isMonitoredAuthor from './utils/prAuthor.js'
 import isSupportedRepository from './utils/supportedRepository.js'
 
@@ -78,11 +79,12 @@ export default async function movePrLabelledForHumanToProjectBoard(req) {
 
   // Only take over a card still in COLUMN_NAME. Anything else was set by
   // something other than a failing run, so leave it rather than override it.
-  const currentColumn = (pullRequest.projectItems?.nodes ?? []).find(
+  const existingItem = (pullRequest.projectItems?.nodes ?? []).find(
     item => item.project?.id === projectV2.id
-  )?.fieldValueByName?.name
+  )
+  const currentColumn = existingItem?.fieldValueByName?.name
 
-  if (currentColumn && currentColumn !== config.COLUMN_NAME) {
+  if (currentColumn && !sameName(currentColumn, config.COLUMN_NAME)) {
     req.log.info(
       `Pull request number ${labelledPr.number} from ${repositoryName} is already in the ${currentColumn} column. Leaving it alone.`
     )
@@ -102,6 +104,17 @@ export default async function movePrLabelledForHumanToProjectBoard(req) {
     contentId: pullRequest.id
   })
 
+  // Only a card we have just created gets the extra fields, and it gets them
+  // before any of the returns below, so a missing column doesn't cost it them.
+  if (!existingItem) {
+    await setCardFields({
+      installationToken,
+      projectV2,
+      itemId: projectV2AddedItemId,
+      log: req.log
+    })
+  }
+
   const statusField = projectV2.field
 
   if (!statusField) {
@@ -120,9 +133,7 @@ export default async function movePrLabelledForHumanToProjectBoard(req) {
     return
   }
 
-  const targetColumn = statusField.options.find(
-    option => option.name === config.ESCALATION_COLUMN
-  )
+  const targetColumn = findByName(statusField.options, config.ESCALATION_COLUMN)
 
   if (!targetColumn) {
     req.log.warn(
